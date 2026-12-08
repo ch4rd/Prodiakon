@@ -132,6 +132,8 @@ h3.day:first-child { margin-top: 4px; }
 .asg { padding: 10px 12px; border-top: 1px solid var(--line); }
 .asg:first-child { border-top: 0; }
 .asg .d { font-size: .75rem; color: var(--muted); }
+/* Tab Saya: tanggal & jam tugas besar dan tebal agar mudah dibaca */
+.me-asg .asg .d { font-size: .98rem; font-weight: 700; color: var(--ink); margin-bottom: 2px; }
 .back { background: none; border: 0; color: var(--brand-ink); font-weight: 700; padding: 6px 0 10px; }
 
 /* Cek */

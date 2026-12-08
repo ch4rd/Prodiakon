@@ -291,7 +291,7 @@ const S = {
   attendance: [], koorMisa: null, koorDraft: null,
   super: false, parokiList: [], sponsor: [], sponsorAt: Math.floor(Math.random() * 1000),
 };
-// Master umat: UM = Map(id → umat). Anggota grup menyimpan {umat_id, nama}; mem(g) mengisi detail dari master.
+// Master umat: UM = Map(id → umat). Anggota kelompok menyimpan {umat_id, nama}; mem(g) mengisi detail dari master.
 let UM = new Map();
 function setUmat(list) {
   S.umat = list.sort((a, b) => a.nama.localeCompare(b.nama));
@@ -348,6 +348,12 @@ const linkedMisa = (slot, i) => {
   const from = parseD(sun); from.setDate(from.getDate() - 6);
   return misaOfSlot(slot).find(m => m.date >= iso(from) && m.date <= sun) || null;
 };
+// Urutan tampil & cetak: koordinator paling atas, petugas lain urut abjad
+function sortedOfficers(m) {
+  const k = norm(m.coordinator), koor = m.officers.find(n => norm(n) === k);
+  const rest = m.officers.filter(n => norm(n) !== k).sort((a, b) => a.localeCompare(b, 'id', { sensitivity: 'base' }));
+  return koor ? [koor, ...rest] : rest;
+}
 function cmpMisa(a, b) {
   return a.date.localeCompare(b.date) || (a.time || '').localeCompare(b.time || '') || a.slot.localeCompare(b.slot);
 }
@@ -370,6 +376,12 @@ async function loadMonth() {
       store.list('attendance', S.monthId).catch(() => [])]);
     S.misa = m; S.attendance = at;
     S.smk = g.sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
+    S.nbrMisa = [];
+    if (S.admin) { // misa bulan sebelum & sesudah: dipakai aturan selang-seling isi otomatis lintas bulan
+      const [y, mo] = S.monthId.split('-').map(Number), prev = iso(new Date(y, mo - 2, 1)).slice(0, 7), next = iso(new Date(y, mo, 1)).slice(0, 7);
+      const nb = await Promise.all([prev, next].filter(id => S.months.some(x => x.id === id)).map(id => store.list('misa', id).catch(() => [])));
+      S.nbrMisa = nb.flat();
+    }
     setUmat(u); setPetugas(pt);
     if (S.admin) {
       const n = await syncPetugasFromSchedule();
@@ -453,7 +465,7 @@ function renderMisa(main) {
 function misaCard(m, highlight) {
   const col = COLORS[m.color] || COLORS[''];
   const koor = norm(m.coordinator);
-  const offs = [...m.officers].sort((a, b) => (norm(b) === koor) - (norm(a) === koor));
+  const offs = sortedOfficers(m);
   const empty = Math.max(0, (m.need || 0) - m.officers.length);
   const chips = offs.map(n => {
     const cls = ['chip', norm(n) === koor ? 'koor' : '', highlight && norm(n) === highlight ? 'me' : ''].join(' ');
@@ -483,7 +495,7 @@ function misaCard(m, highlight) {
 function renderSmk(main) {
   const v = ['umat', 'wilayah'].includes(S.smkView) ? S.smkView : 'grup';
   const bar = `<div class="bar">
-    <button class="pill ${v === 'grup' ? 'on' : ''}" data-act="smk-view" data-k="grup">Grup hantaran</button>
+    <button class="pill ${v === 'grup' ? 'on' : ''}" data-act="smk-view" data-k="grup">Kelompok hantaran</button>
     <button class="pill ${v === 'umat' ? 'on' : ''}" data-act="smk-view" data-k="umat">Master umat (${S.umat.filter(u => u.active).length})</button>
     <button class="pill ${v === 'wilayah' ? 'on' : ''}" data-act="smk-view" data-k="wilayah">Wilayah & lingkungan (${S.wilayah.length})</button>
   </div>`;
@@ -512,7 +524,7 @@ function renderSmkList() {
     if (!groups.length) continue;
     const umat = groups.reduce((a, g) => a + mem(g).length, 0);
     const units = groups.reduce((a, g) => a + mem(g).reduce((x, m) => x + smkUnits(m.nama), 0), 0);
-    html += `<div class="sec-title">${h(s.label)} <span class="count">${groups.length} grup · ${umat} umat · ${units} SMK</span></div>`;
+    html += `<div class="sec-title">${h(s.label)} <span class="count">${groups.length} kelompok · ${umat} umat · ${units} SMK</span></div>`;
     html += groups.map(smkCard).join('');
   }
   $('#smkList').innerHTML = html || '<div class="empty-state">Tidak ada data.</div>';
@@ -574,7 +586,7 @@ function buildAssignments() {
       const lm = linkedMisa(g.slot, i);
       add(n, {
         type: 'smk', date: lm?.date || we[i]?.sat || '', time: lm?.time || '', week: weeks()[i] || '',
-        text: `Hantaran grup ${g.no} (${smkSlotLabel(g.slot)})`,
+        text: `Hantaran kelompok ${g.no} (${smkSlotLabel(g.slot)})`,
         members: mem(g), // detail umat (alamat, telp) dari Master umat
       });
     });
@@ -716,7 +728,7 @@ function asgItem(i, cls = '', tag = '') {
   return `<div class="asg ${cls}">
       <div class="d">${tag}${i.date ? h(fmtShort(i.date)) : ''}${i.time ? ' · pk ' + h(i.time) : ''}${i.week && i.type === 'smk' ? ' · minggu ' + h(i.week) : ''}</div>
       <div>${i.type === 'smk' ? '🕊️' : '⛪'} ${h(i.text)}${i.koor ? ' <b>(Koordinator)</b>' : ''}</div>
-      ${i.members ? (i.members.length ? `<div class="visit">${i.members.map(visitBlock).join('')}</div>` : '<div class="count">Belum ada umat di grup ini</div>') : ''}
+      ${i.members ? (i.members.length ? `<div class="visit">${i.members.map(visitBlock).join('')}</div>` : '<div class="count">Belum ada umat di kelompok ini</div>') : ''}
     </div>`;
 }
 
@@ -758,7 +770,7 @@ function renderSaya(main) {
   const block = (list, emptyMsg) => {
     if (!list.length) return `<div class="empty-state small">${emptyMsg}</div>`;
     const next = list.find(i => i.date && i.date >= today);
-    return `<div class="list">${list.map(i => {
+    return `<div class="list me-asg">${list.map(i => {
       const past = i.date && i.date < today;
       return asgItem(i, past ? 'past' : i === next ? 'next' : '', i === next ? '<span class="tag">Berikutnya</span> ' : '');
     }).join('')}</div>`;
@@ -828,30 +840,30 @@ function buildIssues() {
       const name = (g.officers[i] || '').trim();
       const sun = weekendsOf(S.monthId)[i]?.sun || '';
       const day = sun && slotByKey(g.slot) ? slotDate(slotByKey(g.slot), sun) : sun;
-      if (!name) { out.push(['⚠️', `Hantaran grup ${g.no} (${smkSlotLabel(g.slot)}) minggu ${w} belum ada petugas.`, `smk:${g.id}`, day]); return; }
+      if (!name) { out.push(['⚠️', `Hantaran kelompok ${g.no} (${smkSlotLabel(g.slot)}) minggu ${w} belum ada petugas.`, `smk:${g.id}`, day]); return; }
       // Petugas dari wilayah lain boleh mengantar (pilihan "Ambil petugas dari wilayah lain"), jadi tidak dilaporkan.
       if (!REGULAR.includes(g.slot)) return;
       const lm = linkedMisa(g.slot, i);
-      if (!lm) out.push(['⚠️', `Jadwal misa ${g.slot} minggu ke-${i + 1} (${w}) belum dibuat, padahal ada petugas Hantaran grup ${g.no}.`, `misa-new:${g.slot}|${day}`, day]);
+      if (!lm) out.push(['⚠️', `Jadwal misa ${g.slot} minggu ke-${i + 1} (${w}) belum dibuat, padahal ada petugas Hantaran kelompok ${g.no}.`, `misa-new:${g.slot}|${day}`, day]);
       else if (!lm.officers.some(n => norm(n) === norm(name))) {
-        out.push(['❗', `${name} bertugas hantaran grup ${g.no} (${w}) tapi tidak ada di jadwal misa ${g.slot} ${fmtShort(lm.date)}.`, `misa:${lm.id}`, lm.date]);
+        out.push(['❗', `${name} bertugas hantaran kelompok ${g.no} (${w}) tapi tidak ada di jadwal misa ${g.slot} ${fmtShort(lm.date)}.`, `misa:${lm.id}`, lm.date]);
       }
     });
   }
-  // Kuota misa lebih kecil dari jumlah grup hantaran di jam itu → petugas hantaran tidak muat di misa
+  // Kuota misa lebih kecil dari jumlah kelompok hantaran di jam itu → petugas hantaran tidak muat di misa
   for (const m of S.misa) {
     if (!m.need || !REGULAR.includes(m.slot)) continue;
     const i = weekendsOf(S.monthId).findIndex((_, j) => linkedMisa(m.slot, j)?.id === m.id);
     if (i < 0) continue;
-    const grup = S.smk.filter(g => g.slot === m.slot && mem(g).length).length;
-    if (grup > m.need) out.push(['⚠️', `Kuota misa ${m.slot} ${fmtShort(m.date)} (${m.need}) lebih kecil dari jumlah grup hantaran jam itu (${grup}). Petugas hantaran harus ikut misa ini, jadi naikkan kuota menjadi minimal ${grup}.`, `misa:${m.id}`, m.date]);
+    const kelompok = S.smk.filter(g => g.slot === m.slot && mem(g).length).length;
+    if (kelompok > m.need) out.push(['⚠️', `Kuota misa ${m.slot} ${fmtShort(m.date)} (${m.need}) lebih kecil dari jumlah kelompok hantaran jam itu (${kelompok}). Petugas hantaran harus ikut misa ini, jadi naikkan kuota menjadi minimal ${kelompok}.`, `misa:${m.id}`, m.date]);
   }
   // Petugas yang dijadwalkan di slot yang rutin tidak bisa ia ikuti
   for (const m of S.misa) for (const n of m.officers) {
     if (slotBlocked(n, m.slot)) out.push(['❗', `${n} ${blockedLabel(m.slot)}, tapi dijadwalkan di misa ${m.slot} ${fmtShort(m.date)}.`, `misa:${m.id}`, m.date]);
   }
   for (const g of S.smk) g.officers.forEach((n, i) => {
-    if (n && slotBlocked(n, g.slot)) out.push(['❗', `${n} ${blockedLabel(g.slot)}, tapi mengantar hantaran grup ${g.no} (${weeks()[i] || ''}).`, `smk:${g.id}`, smkDay(g.slot, i)]);
+    if (n && slotBlocked(n, g.slot)) out.push(['❗', `${n} ${blockedLabel(g.slot)}, tapi mengantar hantaran kelompok ${g.no} (${weeks()[i] || ''}).`, `smk:${g.id}`, smkDay(g.slot, i)]);
   });
   // Petugas yang dijadwalkan pada tanggal ia berhalangan
   for (const m of S.misa) {
@@ -863,7 +875,7 @@ function buildIssues() {
   for (const g of S.smk) {
     g.officers.forEach((n, i) => {
       const day = smkDay(g.slot, i), a = n && absenceOn(n, day);
-      if (a) out.push(['❗', `${n} ${absenceLabel(a)}, tapi bertugas hantaran grup ${g.no} (${weeks()[i] || ''}).`, `smk:${g.id}`, day]);
+      if (a) out.push(['❗', `${n} ${absenceLabel(a)}, tapi bertugas hantaran kelompok ${g.no} (${weeks()[i] || ''}).`, `smk:${g.id}`, day]);
     });
   }
   for (const n of allNames()) {
@@ -879,9 +891,9 @@ function buildIssues() {
   for (const u of S.umat) {
     const gs = asg.get(u.id) || [];
     const nm = u.nama + (u.lingkungan ? ` (${u.lingkungan})` : '');
-    if (gs.length > 1) out.push(['❗', `Umat ${nm} tercantum di ${gs.length} grup hantaran: ${gs.map(g => g.no).join(', ')}.`, `smk:${gs[1].id}`]);
-    if (!u.active && gs.length) out.push(['⚠️', `Umat ${nm} sudah tidak aktif tapi masih ada di grup hantaran ${gs.map(g => g.no).join(', ')}.`, `smk:${gs[0].id}`]);
-    if (u.active && !gs.length && S.smk.length) out.push(['ℹ️', `Umat ${nm} aktif tapi belum masuk grup hantaran bulan ini.`, `umat:${u.id}`]);
+    if (gs.length > 1) out.push(['❗', `Umat ${nm} tercantum di ${gs.length} kelompok hantaran: ${gs.map(g => g.no).join(', ')}.`, `smk:${gs[1].id}`]);
+    if (!u.active && gs.length) out.push(['⚠️', `Umat ${nm} sudah tidak aktif tapi masih ada di kelompok hantaran ${gs.map(g => g.no).join(', ')}.`, `smk:${gs[0].id}`]);
+    if (u.active && !gs.length && S.smk.length) out.push(['ℹ️', `Umat ${nm} aktif tapi belum masuk kelompok hantaran bulan ini.`, `umat:${u.id}`]);
   }
   const perDay = new Map();
   for (const m of S.misa) {
@@ -1099,7 +1111,7 @@ function openMisa(m) {
 }
 
 /* ---- Master umat ---- */
-// Grup yang memuat tiap umat di bulan aktif: Map(umat_id → [grup])
+// Kelompok yang memuat tiap umat di bulan aktif: Map(umat_id → [kelompok])
 function umatAssignments() {
   const map = new Map();
   for (const g of S.smk) {
@@ -1133,8 +1145,8 @@ function drawUmat() {
 
 function umatRow(u, groups = []) {
   const where = groups.length
-    ? groups.map(g => `<span class="tag">Grup ${h(g.no)} · ${h(smkSlotLabel(g.slot))}</span>`).join('')
-    : (u.active && S.monthId ? '<span class="tag warn">Belum masuk grup bulan ini</span>' : '');
+    ? groups.map(g => `<span class="tag">Kelompok ${h(g.no)} · ${h(smkSlotLabel(g.slot))}</span>`).join('')
+    : (u.active && S.monthId ? '<span class="tag warn">Belum masuk kelompok bulan ini</span>' : '');
   return `<div class="umat${S.admin ? ' tap' : ''}" ${S.admin ? `data-act="edit-umat" data-id="${h(u.id)}"` : ''}>
     <div><span class="nm">${h(u.nama)}</span>${u.lingkungan ? `<span class="ln">${h(u.lingkungan)}</span>` : ''}${wilayahOfLing(u.lingkungan) ? ` <span class="tag wil">${h(wilayahOfLing(u.lingkungan).nama)}</span>` : ''}</div>
     ${u.alamat ? `<div class="ad">📍 ${h(u.alamat)}</div>` : ''}
@@ -1173,7 +1185,7 @@ function openUmat(u) {
     del: isNew ? null : async () => {
       const used = S.smk.filter(g => g.members.some(m => m.umat_id === u.id));
       if (used.length) {
-        toast(`Masih ada di grup ${used.map(g => g.no).join(', ')} bulan ini. Keluarkan dulu dari grup, atau tandai tidak aktif.`);
+        toast(`Masih ada di kelompok ${used.map(g => g.no).join(', ')} bulan ini. Keluarkan dulu dari kelompok, atau tandai tidak aktif.`);
         return false;
       }
       await store.remove('umat', u.id);
@@ -1182,7 +1194,7 @@ function openUmat(u) {
   });
 }
 
-// Anggota grup lama (nama/alamat diketik langsung) → dipindah ke master umat, grup menyimpan {umat_id, nama}.
+// Anggota kelompok lama (nama/alamat diketik langsung) → dipindah ke master umat, kelompok menyimpan {umat_id, nama}.
 async function linkLegacy(groups, persistGroups = true) {
   const added = [], changed = [];
   const find = m => [...S.umat, ...added].find(u => norm(u.nama) === norm(m.nama)
@@ -1210,7 +1222,7 @@ async function linkLegacy(groups, persistGroups = true) {
   return added.length;
 }
 
-/* ---- Edit grup hantaran ---- */
+/* ---- Edit kelompok hantaran ---- */
 function openSmk(g) {
   const isNew = !g;
   const maxNo = Math.max(0, ...S.smk.map(x => Number(x.no) || 0));
@@ -1235,7 +1247,7 @@ function openSmk(g) {
     </div>
     <datalist id="umatOpts"></datalist>
     <p class="hint">Alamat & telp diubah di Hantaran → Master umat.</p>`;
-  openSheet(isNew ? 'Tambah grup hantaran' : `Ubah grup hantaran ${g.no}`, body, {
+  openSheet(isNew ? 'Tambah kelompok hantaran' : `Ubah kelompok hantaran ${g.no}`, body, {
     save: async fd => {
       const row = {
         ...g, no: fd.get('no').trim(), slot: fd.get('slot'),
@@ -1261,7 +1273,7 @@ function openSmk(g) {
     },
   });
   const otherGroups = id => S.smk.filter(x => x.id !== g.id && x.members.some(m => m.umat_id === id)).map(x => x.no);
-  // Pilihan petugas per minggu mengikuti wilayah umat di grup ini (diperbarui saat umat ditambah/dihapus)
+  // Pilihan petugas per minggu mengikuti wilayah umat di kelompok ini (diperbarui saat umat ditambah/dihapus)
   const renderWeekSelects = () => {
     const f = $('#sheetForm'), slot = f.elements.slot.value;
     const wil = groupWilayah({ members });
@@ -1281,13 +1293,13 @@ function openSmk(g) {
       const warn = [
         !u && (m.umat_id ? 'Sudah dihapus dari master' : 'Belum terhubung ke master'),
         u && !u.active && 'Tidak aktif di master',
-        other.length && `Juga di grup ${other.join(', ')}`,
+        other.length && `Juga di kelompok ${other.join(', ')}`,
       ].filter(Boolean);
       return `<div class="mem-row"><div class="mi">
           <span class="nm">${h(d.nama)}</span>${d.lingkungan ? `<span class="ln">${h(d.lingkungan)}</span>` : ''}
           ${d.alamat ? `<div class="ad">${h(d.alamat)}</div>` : ''}
           ${warn.map(w => `<div class="ad warn">⚠️ ${h(w)}</div>`).join('')}
-        </div><button type="button" class="icon-btn" data-sh="rm-mem" data-i="${i}" aria-label="Keluarkan dari grup">✕</button></div>`;
+        </div><button type="button" class="icon-btn" data-sh="rm-mem" data-i="${i}" aria-label="Keluarkan dari kelompok">✕</button></div>`;
     }).join('') : '<span class="hint">Belum ada umat.</span>';
     $('#memCount').textContent = members.length ? `(${members.length})` : '';
     const inGroup = new Set(members.map(m => m.umat_id));
@@ -1324,7 +1336,7 @@ const AUTO_MONTH_DAY = 20; // mulai tanggal ini, bulan depan dibuat otomatis (ad
 const nextYm = ym => { const [y, m] = ym.split('-').map(Number); return iso(new Date(y, m, 1)).slice(0, 7); };
 
 // Buat bulan ym: misa rutin tiap akhir pekan (jam & jumlah petugas dari pengaturan paroki),
-// grup hantaran disalin dari bulan copyFrom (petugas dikosongkan, kecuali slot tetap/privat).
+// kelompok hantaran disalin dari bulan copyFrom (petugas dikosongkan, kecuali slot tetap/privat).
 async function createMonth(ym, { gen = true, copyFrom = null, notesFrom = '', insertOnly = false } = {}) {
   const we = weekendsOf(ym);
   const month = { id: ym, weeks: we.map(w => w.label), notes: notesFrom };
@@ -1367,7 +1379,7 @@ async function autoNextMonth() {
     const r = await createMonth(ym, { copyFrom: src?.id || null, notesFrom: src?.notes || '', insertOnly: true });
     S.months = (await store.list('months')).sort((a, b) => b.id.localeCompare(a.id));
     render();
-    toast(`Jadwal ${monthName(ym)} dibuat otomatis: ${r.misa} misa rutin${r.groups ? `, ${r.groups} grup hantaran` : ''}`);
+    toast(`Jadwal ${monthName(ym)} dibuat otomatis: ${r.misa} misa rutin${r.groups ? `, ${r.groups} kelompok hantaran` : ''}`);
   } catch (e) {
     if (!/duplicate|23505|already exists/i.test(String(e.message || e.code || e))) console.warn('autoNextMonth', e);
   }
@@ -1379,7 +1391,7 @@ function openNewMonth() {
   const slotTx = MISA_SLOTS.filter(x => x.key !== 'LAIN').map(x => `${x.key} ${x.label}${x.need ? ` (${x.need} petugas)` : ''}`).join(', ');
   const body = `
     <label class="fld">Bulan<input type="month" name="ym" required value="${iso(next).slice(0, 7)}"></label>
-    ${S.monthId ? `<label><input type="checkbox" name="copy" checked> Salin daftar grup & umat hantaran dari ${h(monthName(S.monthId))} (petugas dikosongkan, kecuali privat/Jumat)</label>` : ''}
+    ${S.monthId ? `<label><input type="checkbox" name="copy" checked> Salin daftar kelompok & umat hantaran dari ${h(monthName(S.monthId))} (petugas dikosongkan, kecuali privat/Jumat)</label>` : ''}
     <label><input type="checkbox" name="gen" checked> Buat misa rutin tiap akhir pekan</label>
     <p class="hint">${h(slotTx)}. Jam & jumlah petugas diatur di Menu ⋮ → Pengaturan paroki.</p>`;
   openSheet('Bulan baru', body, {
@@ -1553,7 +1565,7 @@ $('#importFile').addEventListener('change', async e => {
   await run(async () => {
     const data = JSON.parse(await file.text());
     if (!Array.isArray(data.months)) throw new Error('File bukan backup aplikasi ini');
-    if (!confirm(`Import ${data.months.length} bulan, ${data.misa?.length || 0} misa, ${data.smk_groups?.length || 0} grup hantaran, ${data.umat?.length || 0} umat? Data dengan ID sama akan ditimpa.`)) return;
+    if (!confirm(`Import ${data.months.length} bulan, ${data.misa?.length || 0} misa, ${data.smk_groups?.length || 0} kelompok hantaran, ${data.umat?.length || 0} umat? Data dengan ID sama akan ditimpa.`)) return;
     await importData(data, 'Import selesai');
   });
 });
@@ -1619,9 +1631,10 @@ async function excelJadwal(ym, { list = null, sub = '' } = {}) {
       r++;
     }
     const n = Math.max(1, ...cols.map(m => m?.officers.length || 0));
+    const lists = cols.map(m => (m ? sortedOfficers(m) : []));
     for (let j = 0; j < n; j++, r++) {
       cols.forEach((m, i) => {
-        const v = m?.officers[j] || '', isK = v && norm(v) === norm(m.coordinator);
+        const v = lists[i][j] || '', isK = v && norm(v) === norm(m.coordinator);
         xlCell(ws, r, i + 1, v, isK ? { bold: true, fill: XL_KOOR } : {});
       });
     }
@@ -1638,9 +1651,10 @@ async function excelJadwal(ym, { list = null, sub = '' } = {}) {
     ];
     for (const fn of heads) { part.forEach((m, j) => xlCell(ws, r, j + 1, fn(m), { bold: true, fill: XL_YELLOW })); r++; }
     const n = Math.max(1, ...part.map(m => Math.max(m.officers.length, m.note ? 1 : 0)));
+    const lists = part.map(sortedOfficers);
     for (let j = 0; j < n; j++, r++) {
       part.forEach((m, c) => {
-        const v = m.officers[j] || (!m.officers.length && j === 0 && m.note ? m.note.toUpperCase() : ''), isK = v && norm(v) === norm(m.coordinator);
+        const v = lists[c][j] || (!m.officers.length && j === 0 && m.note ? m.note.toUpperCase() : ''), isK = v && norm(v) === norm(m.coordinator);
         xlCell(ws, r, c + 1, v, isK ? { bold: true, fill: XL_KOOR } : {});
       });
     }
@@ -1707,12 +1721,12 @@ async function excelHantaran(ym, { wil = '' } = {}) {
 
 // Cetak hantaran: pilih semua wilayah atau satu wilayah (bawaan: filter yang dipakai di tab Hantaran)
 function openPrintHantaran() {
-  if (!S.smk.length) { toast('Belum ada grup hantaran bulan ini'); return; }
+  if (!S.smk.length) { toast('Belum ada kelompok hantaran bulan ini'); return; }
   const count = wid => S.smk.filter(g => !wid || groupWilayah(g).some(w => w.id === wid)).length;
   const body = `
-    <label class="fld">Wilayah<select name="wil">${opt('', `Semua wilayah (${count('')} grup)`, S.smkWil || '')}
-      ${sortedWilayah().filter(w => count(w.id)).map(w => opt(w.id, `${w.nama} (${count(w.id)} grup)`, S.smkWil || '')).join('')}</select></label>
-    <p class="hint">Grup dengan umat dari beberapa wilayah ikut tercetak di setiap wilayah tersebut. Pilih kertas A4.</p>`;
+    <label class="fld">Wilayah<select name="wil">${opt('', `Semua wilayah (${count('')} kelompok)`, S.smkWil || '')}
+      ${sortedWilayah().filter(w => count(w.id)).map(w => opt(w.id, `${w.nama} (${count(w.id)} kelompok)`, S.smkWil || '')).join('')}</select></label>
+    <p class="hint">Kelompok dengan umat dari beberapa wilayah ikut tercetak di setiap wilayah tersebut. Pilih kertas A4.</p>`;
   openSheet('Cetak daftar hantaran', body, {
     saveLabel: '🖨️ Cetak',
     save: fd => {
@@ -1741,7 +1755,7 @@ function printView(misaList = S.misa, subtitle = '', { wil = '' } = {}) {
       if (!gs.length) continue;
       const fixed = !REGULAR.includes(s.key);
       // tiap jam layanan mulai di halaman baru; kartu disusun per baris (2 kartu) agar tidak terpotong antar halaman
-      sec += `<div class="hsec${sec ? ' newpg' : ''}">${h(s.label)} <span>${gs.length} grup · ${gs.reduce((t, g) => t + mem(g).length, 0)} umat</span></div><div class="hgrid">`;
+      sec += `<div class="hsec${sec ? ' newpg' : ''}">${h(s.label)} <span>${gs.length} kelompok · ${gs.reduce((t, g) => t + mem(g).length, 0)} umat</span></div><div class="hgrid">`;
       const cards = [];
       for (const g of gs) {
         const wn = groupWilayah(g).map(w => w.nama).join(', ');
@@ -1750,9 +1764,9 @@ function printView(misaList = S.misa, subtitle = '', { wil = '' } = {}) {
           : `<div class="hwk" style="--n:${W.length}">${W.map((w, j) => `<div class="${g.officers[j] ? '' : 'e'}"><small>${h(w)}</small><b>${h(g.officers[j] || 'kosong')}</b></div>`).join('')}</div>`;
         const um = mem(g).map(m => `<div class="hum"><b>${h(m.nama || '-')}</b>${m.lingkungan ? ` <i>${h(m.lingkungan)}</i>` : ''}
           <div>${h(m.alamat || '-')}</div>${m.telp ? `<div class="tel">Telp/WA: ${h(m.telp)}</div>` : ''}</div>`).join('') || '<div class="hum"><i>Belum ada umat</i></div>';
-        cards.push(`<div class="hcard"><div class="hh"><b>Grup ${h(g.no)}</b><span>${wn ? 'Wil. ' + h(wn) : ''}</span></div>${pet}${um}</div>`);
+        cards.push(`<div class="hcard"><div class="hh"><b>Kelompok ${h(g.no)}</b><span>${wn ? 'Wil. ' + h(wn) : ''}</span></div>${pet}${um}</div>`);
       }
-      // 3 kartu per baris, 9 grup per halaman (A4 tegak)
+      // 3 kartu per baris, 9 kelompok per halaman (A4 tegak)
       for (let i = 0; i < cards.length; i += 3) {
         if (i && i % 9 === 0) sec += '<div class="hbreak"></div>';
         sec += `<div class="hrow">${cards.slice(i, i + 3).join('')}</div>`;
@@ -1771,7 +1785,7 @@ function printView(misaList = S.misa, subtitle = '', { wil = '' } = {}) {
       const col = COLORS[m.color] || COLORS[''];
       const lc = m.color ? col[1] : '#9ca3af', koor = norm(m.coordinator);
       const empty = Math.max(0, (m.need || 0) - m.officers.length);
-      const li = m.officers.map(n => (norm(n) === koor
+      const li = sortedOfficers(m).map(n => (norm(n) === koor
         ? `<li class="k">${h(n)}</li>` : `<li>${h(n)}</li>`)).join('')
         + '<li class="e"><span></span></li>'.repeat(empty);
       return `<div class="misa" style="--lc:${lc};--lt:${LIT_INK[m.color] || '#111827'}">
@@ -2341,7 +2355,7 @@ async function shrinkImage(file, max, { limit = 200000, photo = false } = {}) {
 const sortedWilayah = () => [...S.wilayah].sort((a, b) => (a.urutan ?? 0) - (b.urutan ?? 0) || a.nama.localeCompare(b.nama));
 const lingOf = name => (name ? S.lingkungan.find(l => norm(l.nama) === norm(name)) : null);
 const wilayahOfLing = name => { const l = lingOf(name); return l ? S.wilayah.find(w => w.id === l.wilayah_id) || null : null; };
-// Wilayah umat dalam satu grup hantaran (unik, urut)
+// Wilayah umat dalam satu kelompok hantaran (unik, urut)
 function groupWilayah(g) {
   const ids = new Set(mem(g).map(m => wilayahOfLing(m.lingkungan)?.id).filter(Boolean));
   return sortedWilayah().filter(w => ids.has(w.id));
@@ -2456,7 +2470,7 @@ function openLingkunganForm(l = {}) {
 /* ---- Wilayah petugas & hantaran ---- */
 const petugasWilayah = p => (p?.wilayah_id ? S.wilayah.find(w => w.id === p.wilayah_id) || null : null);
 // Pilihan petugas hantaran: wilayah yang sama dulu; wilayah lain tidak bisa dipilih; berhalangan ikut dikunci
-// Pilihan petugas hantaran: default HANYA wilayah yang sama dengan umat grup itu.
+// Pilihan petugas hantaran: default HANYA wilayah yang sama dengan umat kelompok itu.
 // otherWil = true → petugas wilayah lain & yang wilayahnya belum diatur ikut ditampilkan (boleh dipilih).
 // Petugas yang sedang dipilih tetap tampil walau di luar wilayah, agar tidak hilang diam-diam.
 function hantaranOpts(cur, wil, date, slot = '', otherWil = false) {
@@ -2473,7 +2487,7 @@ function hantaranOpts(cur, wil, date, slot = '', otherWil = false) {
   const grp = (label, list) => (list.length ? `<optgroup label="${h(label)}">${list.map(one).join('')}</optgroup>` : '');
   const extra = cur && !all.some(p => norm(p.nama) === norm(cur)) ? opt(cur, `${cur} (bukan dari master)`, cur) : '';
   const head = opt('', '— kosong —', cur ? null : '') + extra;
-  if (!ids.size) return head + grp('Semua petugas (umat grup ini belum punya wilayah)', all);
+  if (!ids.size) return head + grp('Semua petugas (umat kelompok ini belum punya wilayah)', all);
   const same = all.filter(p => ids.has(p.wilayah_id));
   const rest = all.filter(p => !ids.has(p.wilayah_id));
   const curOut = rest.filter(p => norm(p.nama) === norm(cur));
@@ -2503,12 +2517,12 @@ async function addHantaranToMisa(g) {
   }
   return { added, noMisa, full };
 }
-// Isi wilayah petugas yang kosong dari grup hantaran yang paling sering dilayani (bulan aktif); seri → dibiarkan
+// Isi wilayah petugas yang kosong dari kelompok hantaran yang paling sering dilayani (bulan aktif); seri → dibiarkan
 async function autoPetugasWilayah() {
   const count = new Map();
   for (const g of S.smk) {
     const gw = groupWilayah(g);
-    if (gw.length !== 1) continue; // grup campuran tidak dipakai sebagai acuan
+    if (gw.length !== 1) continue; // kelompok campuran tidak dipakai sebagai acuan
     for (const n of g.officers) {
       const p = n && inMaster(n);
       if (!p || petugasWilayah(p)) continue;
@@ -2538,7 +2552,7 @@ async function drawMisaPoster(m) {
   const W = 1080, PAD = 64;
   const col = COLORS[m.color] || COLORS[''];
   const koor = norm(m.coordinator);
-  const offs = [...m.officers].sort((a, b) => (norm(b) === koor) - (norm(a) === koor));
+  const offs = sortedOfficers(m);
   const hant = hantaranOfMisa(m);
   const logo = await loadImg(P.logo || 'icons/icon-192.png');
   const FONT = '"Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
@@ -2609,7 +2623,7 @@ async function drawMisaPoster(m) {
       g.fillStyle = '#0f172a'; g.font = font(700, 30); const nm = fit(n, 420, font(700, 30)); g.fillText(nm, PAD, y + 34);
       const nw = g.measureText(nm).width;
       g.fillStyle = '#475569'; g.font = font(400, 30);
-      g.fillText(fit(`→ Grup ${grp.no}${wil ? ` · ${wil}` : ''} · ${mem(grp).length} umat`, W - 2 * PAD - nw - 20, font(400, 30)), PAD + nw + 16, y + 34);
+      g.fillText(fit(`→ Kelompok ${grp.no}${wil ? ` · ${wil}` : ''} · ${mem(grp).length} umat`, W - 2 * PAD - nw - 20, font(400, 30)), PAD + nw + 16, y + 34);
       y += 56;
     }
   }
@@ -2762,7 +2776,7 @@ function buildJadwalPdf(jsPDF, ym, misa, FS, force, logo) {
     const sub = [m.slot === 'LAIN' ? m.title : (m.title && m.title !== 'Minggu Biasa' ? m.title : ''), COLORS[m.color]?.[0] && m.color ? COLORS[m.color][0] : '', m.slot === 'LAIN' ? m.place : '']
       .filter(Boolean).join(' · ');
     if (sub) doc.text(doc.splitTextToSize(sub, w - 3)[0], x + 1.6, cy + 1.6 + LH * 1.95);
-    const names = m.officers.length ? m.officers : (m.note ? [m.note] : []);
+    const names = m.officers.length ? sortedOfficers(m) : (m.note ? [m.note] : []);
     const half = Math.ceil(names.length / 2), cw = (w - 3) / 2;
     doc.setFontSize(FS);
     names.forEach((n, i) => {
@@ -2809,7 +2823,7 @@ function buildJadwalPdf(jsPDF, ym, misa, FS, force, logo) {
   return doc;
 }
 
-// 2) Daftar petugas prodiakon layanan hantaran: A4 mendatar, per jam layanan; tiap grup berupa kartu
+// 2) Daftar petugas prodiakon layanan hantaran: A4 mendatar, per jam layanan; tiap kelompok berupa kartu
 //    (petugas tiap minggu + umat dengan alamat & telepon), disusun 3 kolom.
 async function reportHantaran(ym) {
   const jsPDF = await loadPdfLib();
@@ -2846,7 +2860,7 @@ async function reportHantaran(ym) {
     doc.setFillColor(224, 242, 254); doc.rect(x + .15, y + 1.3, CW - .3, 5.7, 'F');
     doc.setFillColor(...SKY); doc.roundedRect(x, y, CW, 1.6, .8, .8, 'F'); doc.rect(x, y + .8, CW, .8, 'F');
     doc.setTextColor(17, 24, 39); doc.setFont('helvetica', 'bold'); doc.setFontSize(FS + 1.4);
-    doc.text(`Grup ${g.no}`, x + 1.8, y + 5.4);
+    doc.text(`Kelompok ${g.no}`, x + 1.8, y + 5.4);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(FS - 0.4); doc.setTextColor(55, 65, 81);
     const wil = groupWilayah(g).map(w => w.nama).join(', ');
     doc.text(doc.splitTextToSize([label, wil && 'Wil. ' + wil].filter(Boolean).join(' · '), CW - 18)[0], x + CW - 1.8, y + 5.3, { align: 'right' });
@@ -2889,13 +2903,13 @@ async function reportHantaran(ym) {
     const secHead = more => {
       doc.setFillColor(...SKY); doc.roundedRect(M, top, PW - 2 * M, 5.2, 1, 1, 'F');
       doc.setTextColor(255); doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5);
-      doc.text(`${sl.label.toUpperCase()}${more ? ' (lanjutan)' : ''}  ·  ${groups.length} grup · ${groups.reduce((t, g) => t + mem(g).length, 0)} umat`, M + 2, top + 3.7);
+      doc.text(`${sl.label.toUpperCase()}${more ? ' (lanjutan)' : ''}  ·  ${groups.length} kelompok · ${groups.reduce((t, g) => t + mem(g).length, 0)} umat`, M + 2, top + 3.7);
       top += 7;
     };
     // tiap jam layanan mulai di halaman baru (kecuali yang pertama)
     if (top > M + 17) { doc.addPage(); top = pageHead(); }
     secHead(false);
-    // urut nomor grup dari kiri ke kanan, per baris; kartu satu baris dibuat sama tinggi
+    // urut nomor kelompok dari kiri ke kanan, per baris; kartu satu baris dibuat sama tinggi
     for (let i = 0; i < groups.length; i += NCOL) {
       const row = groups.slice(i, i + NCOL), hh = Math.max(...row.map(cardH));
       if (top + hh > BOTTOM) { doc.addPage(); top = pageHead(); secHead(true); }
@@ -3045,7 +3059,7 @@ function attSummary(m) {
   const hadir = m.officers.filter(n => at.find(a => norm(a.petugas) === norm(n))?.present).length;
   return ` · <span class="tag ${hadir === m.officers.length ? 'ok' : 'warn'}">Hadir ${hadir}/${m.officers.length}</span>`;
 }
-// Hantaran yang berangkat setelah misa ini (grup hantaran slot sama, minggu yang sama)
+// Hantaran yang berangkat setelah misa ini (kelompok hantaran slot sama, minggu yang sama)
 function hantaranOfMisa(m) {
   const out = [];
   for (const g of S.smk) g.officers.forEach((n, i) => { if (n && linkedMisa(g.slot, i)?.id === m.id) out.push({ g, n }); });
@@ -3065,7 +3079,7 @@ function renderKoor(main) {
   const hant = hantaranOfMisa(m);
   const row = n => {
     const on = S.koorDraft.get(n), a = at.find(x => norm(x.petugas) === norm(n));
-    const hg = hant.filter(x => norm(x.n) === norm(n)).map(x => `Hantaran grup ${x.g.no}`);
+    const hg = hant.filter(x => norm(x.n) === norm(n)).map(x => `Hantaran kelompok ${x.g.no}`);
     return `<div class="koor-row ${on ? 'on' : ''}">
       <button type="button" class="koor-check" data-act="koor-toggle" data-k="${h(n)}" aria-pressed="${on}">${on ? '✓' : ''}</button>
       <div class="mi" data-act="koor-toggle" data-k="${h(n)}"><span class="nm">${h(n)}</span>${norm(n) === norm(m.coordinator) ? ' <span class="tag">Koordinator</span>' : ''}
@@ -3083,10 +3097,10 @@ function renderKoor(main) {
       <div class="koor-count"><b>${hadir}</b> / ${m.officers.length} hadir${m.need ? ` <span class="hint">(butuh ${m.need})</span>` : ''}</div>
     </div>
     <div class="btns"><button class="btn small" data-act="koor-all">Tandai semua hadir</button></div>
-    <div class="list koor-list">${m.officers.map(row).join('') || '<div class="empty-state small">Belum ada petugas di misa ini.</div>'}</div>
+    <div class="list koor-list">${sortedOfficers(m).map(row).join('') || '<div class="empty-state small">Belum ada petugas di misa ini.</div>'}</div>
     ${replaced.length ? `<div class="hint" style="margin:8px 2px">Diganti: ${replaced.map(a => `${h(a.petugas)} (${h(a.note)})`).join(', ')}</div>` : ''}
     ${hant.length ? `<div class="sec-title">🕊️ Lanjut hantaran setelah misa <span class="count">${hant.length}</span></div>
-      <div class="list">${hant.map(({ g, n }) => `<div class="asg"><div><b>${h(n)}</b> → grup ${h(g.no)} · ${mem(g).length} umat
+      <div class="list">${hant.map(({ g, n }) => `<div class="asg"><div><b>${h(n)}</b> → kelompok ${h(g.no)} · ${mem(g).length} umat
         ${groupWilayah(g).map(w => `<span class="tag wil">${h(w.nama)}</span>`).join('')}</div></div>`).join('')}</div>` : ''}
     <button class="btn primary koor-save" data-act="koor-save">💾 Simpan absen</button>
   </div>`;
@@ -3143,7 +3157,7 @@ function emptyHantaran() {
   return out;
 }
 
-// Calon: wilayah sama dengan umat grup, tersedia di tanggal & slot itu, belum mengantar hantaran lain
+// Calon: wilayah sama dengan umat kelompok, tersedia di tanggal & slot itu, belum mengantar hantaran lain
 // di akhir pekan itu, dan tidak bertugas misa di jam lain pada akhir pekan itu.
 // Urutan: yang sudah bertugas di misa jam itu dulu, lalu yang paling sedikit hantarannya bulan ini, acak.
 function planHantaranFill() {
@@ -3155,19 +3169,19 @@ function planHantaranFill() {
     const d = smkDay(g.slot, i);
     if (n && d) { add(hBusy, weekKey(d), n, true); hCount.set(norm(n), (hCount.get(norm(n)) || 0) + 1); }
   });
-  // Satu petugas paling banyak sekali per grup dalam sebulan (yang sudah terisi + rencana baru)
+  // Satu petugas paling banyak sekali per kelompok dalam sebulan (yang sudah terisi + rencana baru)
   const inGroup = new Map(S.smk.map(g => [g.id, new Set(g.officers.filter(Boolean).map(norm))]));
   const plan = [];
   for (const { g, i, day } of emptyHantaran().sort((a, b) => a.day.localeCompare(b.day) || String(a.g.no).localeCompare(String(b.g.no), 'id', { numeric: true }))) {
     const wil = groupWilayah(g), ids = new Set(wil.map(w => w.id));
-    if (!ids.size) { plan.push({ g, i, day, pick: '', why: 'umat grup ini belum punya wilayah' }); continue; }
+    if (!ids.size) { plan.push({ g, i, day, pick: '', why: 'umat kelompok ini belum punya wilayah' }); continue; }
     const wk = weekKey(day), lm = linkedMisa(g.slot, i);
     const inMisa = n => !!lm && lm.officers.some(o => norm(o) === norm(n));
     // Misa jam itu sudah penuh → hanya boleh memilih yang sudah ada di misa itu (tidak menambah petugas misa)
     const misaFull = !!lm && !!lm.need && lm.officers.length + (mExtra.get(lm.id) || 0) >= lm.need;
     const cands = shuffle(S.petugas.filter(p => {
       if (!p.active || p.no_hantaran || !ids.has(p.wilayah_id) || unavailable(p.nama, day, g.slot)) return false;
-      if (inGroup.get(g.id)?.has(norm(p.nama))) return false;               // sudah bertugas di grup ini bulan ini
+      if (inGroup.get(g.id)?.has(norm(p.nama))) return false;               // sudah bertugas di kelompok ini bulan ini
       if (misaFull && !inMisa(p.nama)) return false;
       if (hBusy.get(wk)?.has(norm(p.nama))) return false;                  // sudah mengantar hantaran lain minggu itu
       const misaId = mBusy.get(wk)?.get(norm(p.nama));
@@ -3177,7 +3191,7 @@ function planHantaranFill() {
     if (!p) {
       const why = misaFull
         ? `misa ${lm.slot} ${fmtShort(lm.date)} sudah penuh (${lm.officers.length + (mExtra.get(lm.id) || 0)}/${lm.need}) dan tidak ada petugasnya dari wilayah ${wil.map(w => w.nama).join(', ')}`
-        : `tidak ada petugas wilayah ${wil.map(w => w.nama).join(', ')} yang tersedia (dan belum bertugas di grup ini bulan ini)`;
+        : `tidak ada petugas wilayah ${wil.map(w => w.nama).join(', ')} yang tersedia (dan belum bertugas di kelompok ini bulan ini)`;
       plan.push({ g, i, day, pick: '', why }); continue;
     }
     add(hBusy, wk, p.nama, true); hCount.set(norm(p.nama), (hCount.get(norm(p.nama)) || 0) + 1);
@@ -3201,7 +3215,7 @@ function openHantaranFill() {
       <div class="sec-title">${ok.length} minggu terisi${miss.length ? ` <span class="tag warn">${miss.length} masih kosong</span>` : ''}</div>
       <div class="list">${[...byGroup.values()].map(xs => {
         const g = xs[0].g;
-        return `<div class="asg"><div class="d">Grup ${h(g.no)} · ${h(smkSlotLabel(g.slot))} ${groupWilayah(g).map(w => `<span class="tag wil">${h(w.nama)}</span>`).join('')}</div>
+        return `<div class="asg"><div class="d">Kelompok ${h(g.no)} · ${h(smkSlotLabel(g.slot))} ${groupWilayah(g).map(w => `<span class="tag wil">${h(w.nama)}</span>`).join('')}</div>
           ${xs.map(x => `<div>${h(weeks()[x.i] || fmtShort(x.day))}: ${x.pick ? `<b>${h(x.pick)}</b>${x.inMisa ? ' <span class="tag ok">sudah di misa</span>' : ''}` : `<span class="ad warn">⚠️ kosong — ${h(x.why)}</span>`}</div>`).join('')}</div>`;
       }).join('')}</div>
       <div class="btns"><button type="button" class="btn small" data-sh="hf-again">🎲 Acak ulang</button></div>
@@ -3247,7 +3261,12 @@ function randomPetugas(n, { date, slot, exclude = [], misaId = null }) {
   });
   const pool = S.petugas.filter(p => p.active && !ex.has(norm(p.nama)) && !busy.has(norm(p.nama)) && !unavailable(p.nama, date, slot));
   for (let i = pool.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [pool[i], pool[j]] = [pool[j], pool[i]]; }
-  return pool.sort((a, b) => (cnt.get(norm(a.nama)) || 0) - (cnt.get(norm(b.nama)) || 0)).slice(0, n).map(p => p.nama);
+  const duty = dutyWeeks({ skipMisa: misaId }); // selang-seling: hindari akhir pekan berturut-turut, paling lama tidak bertugas dulu
+  return pool.sort((a, b) => {
+    const da = duty.get(norm(a.nama)), db = duty.get(norm(b.nama));
+    return (wk ? (nearWeek(da, wk) - nearWeek(db, wk)) || (gapDays(db, wk) - gapDays(da, wk)) : 0)
+      || ((cnt.get(norm(a.nama)) || 0) - (cnt.get(norm(b.nama)) || 0));
+  }).slice(0, n).map(p => p.nama);
 }
 
 /* ---- Isi otomatis petugas misa yang kurang ---- */
@@ -3256,9 +3275,22 @@ const shortMisa = () => S.misa.filter(m => m.date >= todayIso() && (m.need || 0)
 // Kunci "minggu": hari Minggu pada/after tanggal itu (akhir pekan Sabtu–Minggu jadi satu)
 const weekKey = d => { const x = parseD(d); x.setDate(x.getDate() + ((7 - x.getDay()) % 7)); return iso(x); };
 
+// Minggu-minggu (kunci hari Minggu) tiap petugas bertugas: bulan ini (misa + hantaran) + misa bulan sebelum/sesudah
+function dutyWeeks({ skipMisa = null } = {}) {
+  const map = new Map(), add = (n, d) => { if (!n || !d) return; const k = norm(n); if (!map.has(k)) map.set(k, new Set()); map.get(k).add(weekKey(d)); };
+  for (const m of [...S.misa, ...(S.nbrMisa || [])]) if (m.id !== skipMisa) for (const n of m.officers) add(n, m.date);
+  for (const g of S.smk) g.officers.forEach((n, i) => add(n, smkDay(g.slot, i)));
+  return map;
+}
+const addDays = (d, n) => { const x = parseD(d); x.setDate(x.getDate() + n); return iso(x); };
+// Selang-seling: bertugas di akhir pekan sebelum/sesudahnya? dan jarak (hari) ke tugas terdekat (besar = lebih lama tidak bertugas)
+const nearWeek = (weeksSet, wk) => !!weeksSet && (weeksSet.has(addDays(wk, -7)) || weeksSet.has(addDays(wk, 7)));
+const gapDays = (weeksSet, wk) => (weeksSet && weeksSet.size ? Math.min(...[...weeksSet].map(w => Math.abs(parseD(w) - parseD(wk)) / 864e5)) : 999);
+
 // Rencana pengisian: misa rutin (Sabtu–Minggu) didahulukan, lalu misa lainnya.
 // Calon = petugas aktif yang belum bertugas (misa/hantaran) di minggu itu, tidak berhalangan & tidak
-// terkena pengecualian slot. Yang paling sedikit tugasnya bulan ini didahulukan, acak di antara yang sama.
+// terkena pengecualian slot. Selang-seling: yang bertugas di akhir pekan sebelum/sesudahnya (juga lintas bulan)
+// hanya dipakai bila kekurangan orang; yang paling lama tidak bertugas didahulukan, lalu yang paling sedikit tugasnya.
 function planAutoFill() {
   const weekOf = new Map(), monthCount = new Map();
   const mark = (n, wk) => {
@@ -3269,16 +3301,22 @@ function planAutoFill() {
   };
   for (const m of S.misa) for (const n of m.officers) mark(n, weekKey(m.date));
   for (const g of S.smk) g.officers.forEach((n, i) => { const d = smkDay(g.slot, i); if (n && d) mark(n, weekKey(d)); });
+  const duty = dutyWeeks();
   const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const todo = shortMisa().sort((a, b) => (REGULAR.includes(b.slot) - REGULAR.includes(a.slot)) || cmpMisa(a, b));
   const plan = [];
   for (const m of todo) {
     const wk = weekKey(m.date), taken = weekOf.get(wk) || new Set();
     const cands = shuffle(S.petugas.filter(p => p.active && !taken.has(norm(p.nama)) && !unavailable(p.nama, m.date, m.slot)))
-      .sort((a, b) => (monthCount.get(norm(a.nama)) || 0) - (monthCount.get(norm(b.nama)) || 0));
+      .sort((a, b) => {
+        const da = duty.get(norm(a.nama)), db = duty.get(norm(b.nama));
+        return (nearWeek(da, wk) - nearWeek(db, wk)) || (gapDays(db, wk) - gapDays(da, wk))
+          || ((monthCount.get(norm(a.nama)) || 0) - (monthCount.get(norm(b.nama)) || 0));
+      });
     const pick = cands.slice(0, (m.need || 0) - m.officers.length).map(p => p.nama);
-    pick.forEach(n => mark(n, wk));
-    plan.push({ misa: m, add: pick, still: (m.need || 0) - m.officers.length - pick.length });
+    const back2back = pick.filter(n => nearWeek(duty.get(norm(n)), wk));
+    pick.forEach(n => { mark(n, wk); if (!duty.has(norm(n))) duty.set(norm(n), new Set()); duty.get(norm(n)).add(wk); });
+    plan.push({ misa: m, add: pick, back2back, still: (m.need || 0) - m.officers.length - pick.length });
   }
   return plan;
 }
@@ -3287,13 +3325,14 @@ function openAutoFill() {
   let plan = planAutoFill();
   const draw = () => {
     const total = plan.reduce((a, x) => a + x.add.length, 0), still = plan.reduce((a, x) => a + x.still, 0);
-    return `<p class="hint">Petugas dipilih acak dari yang <b>belum bertugas di minggu itu</b> (misa & hantaran), tidak berhalangan,
-        dan bisa di slot tersebut. Misa Sabtu–Minggu didahulukan; yang paling sedikit tugasnya bulan ini diprioritaskan.</p>
+    return `<p class="hint">Petugas dipilih dari yang <b>belum bertugas di minggu itu</b> (misa & hantaran), tidak berhalangan,
+        dan bisa di slot tersebut. <b>Selang-seling:</b> yang bertugas di akhir pekan sebelum/sesudahnya (termasuk bulan lalu/depan)
+        hanya dipakai bila kekurangan orang; yang paling lama tidak bertugas didahulukan.</p>
       <div class="sec-title">${total} petugas akan ditambahkan${still ? ` <span class="tag warn">${still} tempat masih kosong</span>` : ''}</div>
       <div class="list">${plan.map(x => `<div class="asg">
         <div class="d">${h(fmtShort(x.misa.date))} · ${h(x.misa.slot === 'LAIN' ? x.misa.title : `${x.misa.slot} ${slotLabel(x.misa.slot)}`)} ·
           ${x.misa.officers.length + x.add.length}/${x.misa.need} petugas</div>
-        <div class="chips">${x.add.map(n => `<span class="chip">＋ ${h(n)}</span>`).join('') || '<span class="hint">Tidak ada calon yang tersedia</span>'}</div>
+        <div class="chips">${x.add.map(n => `<span class="chip">＋ ${h(n)}${x.back2back.includes(n) ? ' <small>(minggu berturut)</small>' : ''}</span>`).join('') || '<span class="hint">Tidak ada calon yang tersedia</span>'}</div>
         ${x.still ? `<div class="ad warn">⚠️ Masih kurang ${x.still} — tidak ada petugas lain yang tersedia di minggu itu</div>` : ''}
       </div>`).join('')}</div>
       <div class="btns"><button type="button" class="btn small" data-sh="af-again">🎲 Acak ulang</button></div>`;
@@ -3398,7 +3437,7 @@ function absenceHits(a) {
   const inR = d => d && d >= a.start_date && d <= a.end_date;
   const k = norm(p.nama), out = [];
   for (const m of S.misa) if (inR(m.date) && m.officers.some(n => norm(n) === k)) out.push(`${m.slot === 'LAIN' ? m.title : m.slot} ${fmtShort(m.date)}`);
-  for (const g of S.smk) g.officers.forEach((n, i) => { if (norm(n) === k && inR(smkDay(g.slot, i))) out.push(`Hantaran grup ${g.no} ${fmtShort(smkDay(g.slot, i))}`); });
+  for (const g of S.smk) g.officers.forEach((n, i) => { if (norm(n) === k && inR(smkDay(g.slot, i))) out.push(`Hantaran kelompok ${g.no} ${fmtShort(smkDay(g.slot, i))}`); });
   return out;
 }
 
